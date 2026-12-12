@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Murdle Print Helper",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "One click turns today's Murdle into a book-style, Letter-sized printable sheet.",
   "permissions": ["scripting"],
   "host_permissions": ["https://murdle.com/*", "https://www.murdle.com/*"],

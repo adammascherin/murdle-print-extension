@@ -1,4 +1,4 @@
-// Murdle Print Helper v4 (book-style layout)
+// Murdle Print Helper v5 (book-style layout, fingerprints)
 // Injected by the Murdle Print Helper extension when you click its toolbar button.
 // Reads the day's cards through Murdle's own card overlay, so every suspect, weapon, location
 // and motive (when the day has motives) is included with exactly the details the site shows.
@@ -110,6 +110,11 @@
     #mp-print .mp-gside { font: 6.5pt var(--mp-sans); letter-spacing: .14em; text-transform: uppercase; color: #555; width: 16px; text-align: center; }
     #mp-print .mp-gside span { writing-mode: vertical-rl; transform: rotate(180deg); display: inline-block; }
 
+    #mp-print .mp-prints { margin: 0 0 14px; }
+    #mp-print .mp-fprow { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+    #mp-print .mp-fp { width: 1.15in; text-align: center; border: 1.5px solid #000; border-radius: 12px; padding: 8px 6px 6px; break-inside: avoid; page-break-inside: avoid; }
+    #mp-print .mp-fp-found { border-width: 3px; margin-right: 10px; }
+    #mp-print .mp-fpimg { display: block; width: .85in; height: .85in; object-fit: contain; margin: 0 auto; }
     #mp-print .mp-answers { flex: 1; min-width: 2in; max-width: 3in; }
     #mp-print .mp-ans { border-top: 1px solid #000; margin-top: 40px; padding-top: 3px; text-align: right; font: 700 8.5pt var(--mp-sans); letter-spacing: .12em; text-transform: uppercase; }
 
@@ -134,10 +139,18 @@
     }
     return el;
   };
+  // A paragraph that is only a link to one of Murdle's help pages, like the HELP under the statements
+  const isHelpLink = p => {
+    const links = $$('a', p);
+    if (!links.length) return false;
+    const linkText = links.map(a => a.innerText).join('').trim();
+    if (linkText !== p.innerText.trim()) return false;
+    return links.some(a => /help/i.test(a.getAttribute('onclick') || '') || /^help$/i.test(a.innerText.trim()));
+  };
   const listItems = box => {
     if (!box) return [];
     return $$(':scope > p', box)
-      .filter(p => !p.classList.contains('clue-header') && p.innerText.trim())
+      .filter(p => !p.classList.contains('clue-header') && p.innerText.trim() && !isHelpLink(p))
       .map(p => { const li = make('li'); li.append(...cleanClone(p).childNodes); return stripBullet(li); });
   };
   const cloneFor = el => { // used for Alt+click copies; keeps classes, canvas drawings and form state
@@ -167,6 +180,28 @@
     return { name, emoji: emoji.trim(), desc, attrs };
   };
 
+  // Fingerprint evidence: a clue links to Murdle's fingerprint page, which shows the print that was
+  // found and each suspect's recorded print. Read both so the printout can be solved on paper.
+  const hasFingerprintClue = () => !!document.querySelector('#evidence a[onclick*="fingerprint"]');
+  const readFingerprints = async () => {
+    window.newPage('fingerprint');
+    await sleep(STEP * 2);
+    const mb = $id('mainbox');
+    const tray = $id('fingerprint-tray');
+    const found = $$('img.fingerprint-image', mb).find(img => !(tray && tray.contains(img)));
+    const order = (window.names || []).map(n => n.toUpperCase());
+    const suspects = tray ? $$('.file', tray).map(f => {
+      const img = f.querySelector('img.fingerprint-image');
+      const nameEl = f.querySelector('.file-name');
+      return { name: nameEl ? nameEl.innerText.trim() : '', src: img ? img.src : '', alt: img ? img.alt : '' };
+    }).filter(s => s.src) : [];
+    suspects.sort((a, b) => order.indexOf(a.name.toUpperCase()) - order.indexOf(b.name.toUpperCase()));
+    window.newPage('return');
+    await sleep(STEP);
+    if (!found && !suspects.length) return null;
+    return { found: found ? { src: found.src, alt: found.alt } : null, suspects };
+  };
+
   const capture = async () => {
     if (typeof window.research !== 'function' || !Array.isArray(window.names)) {
       throw new Error('Murdle data not found. Wait for the puzzle to finish loading, then click Rebuild.');
@@ -191,7 +226,12 @@
     const statementNote = shown($id('statement-intro')) ? $id('statement-intro').innerText.trim() : '';
 
     const cats = [];
+    let prints = null;
     try {
+      if (hasFingerprintClue()) {
+        status('Reading fingerprints…');
+        prints = await readFingerprints();
+      }
       for (const c of CATS) {
         const names = c.list() || [];
         const items = [];
@@ -204,7 +244,7 @@
     } finally {
       if (!$id('filebox')) window.research('return');
     }
-    return { title, date, intro, clues, statements, statementNote, cats };
+    return { title, date, intro, clues, statements, statementNote, cats, prints };
   };
 
   // ---------- Layout ----------
@@ -267,6 +307,30 @@
     return t;
   };
 
+  const printImg = (p, cls) => {
+    const img = make('img', cls);
+    img.src = p.src;
+    img.alt = p.alt || '';
+    return img;
+  };
+  const fingerprintSection = fp => {
+    const s = make('div', 'mp-prints');
+    s.appendChild(make('h2', null, 'Fingerprints'));
+    const row = make('div', 'mp-fprow');
+    if (fp.found) {
+      const f = make('div', 'mp-fp mp-fp-found');
+      f.append(printImg(fp.found, 'mp-fpimg'), make('div', 'mp-name', 'Found'));
+      row.appendChild(f);
+    }
+    fp.suspects.forEach(sp => {
+      const f = make('div', 'mp-fp');
+      f.append(printImg(sp, 'mp-fpimg'), make('div', 'mp-name', sp.name));
+      row.appendChild(f);
+    });
+    s.appendChild(row);
+    return s;
+  };
+
   const render = d => {
     const root = make('div'); root.id = 'mp-print';
     const page = make('div', 'mp-page');
@@ -305,6 +369,7 @@
       d.statements.forEach(li => su.appendChild(li));
       solve.appendChild(su);
     }
+    if (d.prints) solve.appendChild(fingerprintSection(d.prints));
     const row = make('div', 'mp-solverow');
     const grid = buildGrid(d.cats);
     if (grid) row.appendChild(grid);
@@ -429,6 +494,10 @@
       await sleep(500);
     }
     await build();
-    if (AUTO_PRINT && preview()) { setPicking(false); setTimeout(() => window.print(), 300); }
+    if (AUTO_PRINT && preview()) {
+      setPicking(false);
+      await Promise.all($$('img', preview()).map(img => img.complete ? null : new Promise(r => { img.onload = img.onerror = r; })));
+      setTimeout(() => window.print(), 300);
+    }
   })();
 })();
