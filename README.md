@@ -9,8 +9,8 @@ One click on the toolbar button opens today's Murdle (or uses the tab you're on)
 - The puzzle's title, date and intro
 - A card for every suspect, weapon, location and, on days that have them, motive, with the same details and attributes the site shows
 - The clues and evidence
-- Statements, on days that have them (Murdle's HELP link is left out)
 - Fingerprints, when a clue refers to one: the print found at the scene and each suspect's recorded print
+- Statements, on days that have them (Murdle's HELP link is left out)
 - A staircase logic grid like the one in the Murdle books
 - Who? How? Where? Why? answer lines
 
@@ -47,7 +47,7 @@ To stop at the preview instead of opening the print dialog right away, set `AUTO
 ## How it works
 
 - `background.js` handles the toolbar click and injects `helper.js` into the page's own JavaScript context, so it can use Murdle's functions.
-- `helper.js` opens each card through Murdle's own card view to read its details, opens the fingerprint page when a clue links to it, and then builds the printout in the page with print-only CSS.
+- `helper.js` reads each card by calling Murdle's own card code and putting the page back straight away, before the browser redraws, so nothing changes on screen and the text matches the site exactly. Fingerprints come from Murdle's puzzle data. It then builds the printout in the page with print-only CSS.
 
 The extension asks only for permission to run scripts on murdle.com. It doesn't collect or send any data.
 

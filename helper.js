@@ -1,11 +1,10 @@
-// Murdle Print Helper v5 (book-style layout, fingerprints)
+// Murdle Print Helper v6 (book-style layout, fingerprints, reads cards without flipping through them)
 // Injected by the Murdle Print Helper extension when you click its toolbar button.
-// Reads the day's cards through Murdle's own card overlay, so every suspect, weapon, location
-// and motive (when the day has motives) is included with exactly the details the site shows.
+// Reads the day's cards through Murdle's own card code, so every suspect, weapon, location and
+// motive (when the day has motives) is included with exactly the details the site shows.
 (() => {
   if (window.__mp) window.__mp.destroy();
 
-  const STEP = 150; // ms between opening and closing each card overlay
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const $id = id => document.getElementById(id);
@@ -168,24 +167,38 @@
   const iconEl = (item, cls = 'mp-ico') => make('span', cls, item.emoji || '•');
 
   // ---------- Capture ----------
-  const readCard = async (type, name) => {
+  // Murdle builds each card's text in research(), seeded by the day and the card's name, and draws it
+  // into #mainbox synchronously. Calling it and reading #mainbox in the same moment, then putting the
+  // main page back before the browser repaints, gives exactly the site's text without anything
+  // visibly changing on screen.
+  const readCard = (type, name) => {
     window.research(type, name);
-    await sleep(STEP);
     const mb = $id('mainbox');
     const emoji = (mb.querySelector('.emoji') || {}).textContent || '';
     const desc = $$('.card-text', mb).map(p => p.innerText.trim()).filter(Boolean).join(' ');
     const attrs = $$('strong', mb).flatMap(s => s.innerText.split('•')).map(s => s.trim()).filter(Boolean);
-    window.research('return');
-    await sleep(STEP);
     return { name, emoji: emoji.trim(), desc, attrs };
   };
 
   // Fingerprint evidence: a clue links to Murdle's fingerprint page, which shows the print that was
-  // found and each suspect's recorded print. Read both so the printout can be solved on paper.
+  // found and each suspect's recorded print. Read them from Murdle's own data; the prints are listed
+  // in suspect-card order (the site's own tray follows the solution's order).
   const hasFingerprintClue = () => !!document.querySelector('#evidence a[onclick*="fingerprint"]');
-  const readFingerprints = async () => {
+  const printSrc = file => new URL('prints/' + file, location.href).href;
+  const readFingerprintsFromData = () => {
+    // These are top-level let/const in Murdle's scripts: reachable by name, but not on window.
+    if (typeof suspect_details === 'undefined' || typeof fingerprint_id === 'undefined') return null;
+    const sd = suspect_details, idOf = typeof fingerprintID === 'function' ? fingerprintID : () => '';
+    const rec = n => sd[n] && sd[n].characteristics && sd[n].characteristics.print;
+    if (!rec(fingerprint_id)) return null;
+    const suspects = (window.names || []).filter(rec).map(n => ({
+      name: n.toUpperCase(), src: printSrc(rec(n)), alt: `Fingerprint Pattern ${idOf(n)}`,
+    }));
+    return { found: { src: printSrc(rec(fingerprint_id)), alt: `Pattern ${idOf(fingerprint_id)}` }, suspects };
+  };
+  // Fallback if Murdle renames its data: draw the fingerprint page and read it in the same moment.
+  const readFingerprintsFromPage = () => {
     window.newPage('fingerprint');
-    await sleep(STEP * 2);
     const mb = $id('mainbox');
     const tray = $id('fingerprint-tray');
     const found = $$('img.fingerprint-image', mb).find(img => !(tray && tray.contains(img)));
@@ -193,20 +206,23 @@
     const suspects = tray ? $$('.file', tray).map(f => {
       const img = f.querySelector('img.fingerprint-image');
       const nameEl = f.querySelector('.file-name');
-      return { name: nameEl ? nameEl.innerText.trim() : '', src: img ? img.src : '', alt: img ? img.alt : '' };
+      return { name: nameEl ? nameEl.textContent.trim() : '', src: img ? img.src : '', alt: img ? img.alt : '' };
     }).filter(s => s.src) : [];
     suspects.sort((a, b) => order.indexOf(a.name.toUpperCase()) - order.indexOf(b.name.toUpperCase()));
     window.newPage('return');
-    await sleep(STEP);
     if (!found && !suspects.length) return null;
     return { found: found ? { src: found.src, alt: found.alt } : null, suspects };
+  };
+  const readFingerprints = () => {
+    try { const d = readFingerprintsFromData(); if (d) return d; } catch (e) { console.warn('Murdle Print Helper: fingerprint data', e); }
+    return readFingerprintsFromPage();
   };
 
   const capture = async () => {
     if (typeof window.research !== 'function' || !Array.isArray(window.names)) {
       throw new Error('Murdle data not found. Wait for the puzzle to finish loading, then click Rebuild.');
     }
-    if (!$id('filebox')) { window.research('return'); await sleep(STEP); } // a card overlay was open
+    if (!$id('filebox')) window.research('return'); // a card or other page was open
 
     const titleEl = $id('title-gen');
     const title = titleEl ? titleEl.innerText.trim() : '';
@@ -228,17 +244,9 @@
     const cats = [];
     let prints = null;
     try {
-      if (hasFingerprintClue()) {
-        status('Reading fingerprints…');
-        prints = await readFingerprints();
-      }
+      if (hasFingerprintClue()) prints = readFingerprints();
       for (const c of CATS) {
-        const names = c.list() || [];
-        const items = [];
-        for (const n of names) {
-          status(`Reading ${c.key}: ${items.length + 1} of ${names.length}…`);
-          items.push(await readCard(c.type, n));
-        }
+        const items = (c.list() || []).map(n => readCard(c.type, n));
         cats.push({ ...c, label: c.key, items });
       }
     } finally {
@@ -362,6 +370,7 @@
     const ul = make('ul', 'mp-clues');
     d.clues.forEach(li => ul.appendChild(li));
     solve.appendChild(ul);
+    if (d.prints) solve.appendChild(fingerprintSection(d.prints));
     if (d.statements.length) {
       solve.appendChild(make('h2', null, 'Statements'));
       if (d.statementNote) solve.appendChild(make('div', 'mp-note', d.statementNote));
@@ -369,7 +378,6 @@
       d.statements.forEach(li => su.appendChild(li));
       solve.appendChild(su);
     }
-    if (d.prints) solve.appendChild(fingerprintSection(d.prints));
     const row = make('div', 'mp-solverow');
     const grid = buildGrid(d.cats);
     if (grid) row.appendChild(grid);
